@@ -1103,7 +1103,7 @@
               id: defId,
               email: 'local@ironpulse.app',
               passwordHash: '',
-              profile: makeDefaultProfile('Athlete', 'local@ironpulse.app', 'Build Strength'),
+              profile: makeDefaultProfile('Guest', 'local@ironpulse.app', 'Build Strength'),
               workouts: []
             };
             state.activeUserId = defId;
@@ -1112,6 +1112,30 @@
         const acct = state.accounts[state.activeUserId];
         state.workouts = acct.workouts;
         return acct;
+      }
+
+      // The 'u_default' account is a temporary guest profile used before the
+      // person signs in. It is hidden from the account list and folded into
+      // their real account (minus sample data) once they sign in or sign up.
+      const GUEST_ID = 'u_default';
+
+      function isGuestId(id) {
+        return id === GUEST_ID;
+      }
+
+      function absorbGuestInto(targetId) {
+        const guest = state.accounts[GUEST_ID];
+        const target = state.accounts[targetId];
+        if (!guest || !target || isGuestId(targetId)) return;
+        const real = (guest.workouts || []).filter(w => !w.demo);
+        if (real.length) {
+          const map = new Map();
+          (target.workouts || []).forEach(w => map.set(w.id, w));
+          real.forEach(w => { if (!map.has(w.id)) map.set(w.id, w); });
+          target.workouts = Array.from(map.values()).sort((a, b) => (a.date + a.createdAt).localeCompare(b.date + b.createdAt));
+          if (state.activeUserId === targetId) state.workouts = target.workouts;
+        }
+        delete state.accounts[GUEST_ID];
       }
 
       function getAvatarOption(avatarId) {
@@ -1138,10 +1162,15 @@
                 id: 'u_default',
                 email: 'local@ironpulse.app',
                 passwordHash: '',
-                profile: makeDefaultProfile('Athlete', 'local@ironpulse.app', 'Build Strength'),
+                profile: makeDefaultProfile('Guest', 'local@ironpulse.app', 'Build Strength'),
                 workouts: legacyWorkouts
               };
             }
+          }
+
+          const legacyGuest = state.accounts[GUEST_ID];
+          if (legacyGuest && legacyGuest.profile && legacyGuest.profile.name === 'Athlete') {
+            legacyGuest.profile.name = 'Guest';
           }
 
           const savedActive = localStorage.getItem(ACTIVE_USER_KEY);
@@ -1330,6 +1359,10 @@
       // ==========================================
       function switchToLocalAccount(accountId) {
         if (!state.accounts[accountId]) return;
+        const guest = state.accounts[GUEST_ID];
+        if (guest && !isGuestId(accountId) && !(guest.workouts || []).some(w => !w.demo)) {
+          delete state.accounts[GUEST_ID];
+        }
         state.activeUserId = accountId;
         state.workouts = state.accounts[accountId].workouts;
         state.statsSelectedExercise = '';
@@ -1359,6 +1392,7 @@
             };
             state.activeUserId = fbUid;
             state.workouts = state.accounts[fbUid].workouts;
+            absorbGuestInto(fbUid);
             await syncActiveAccountWithCloud();
             renderAll();
             updateSyncUI();
@@ -1378,33 +1412,17 @@
           return;
         }
 
-        // If only untouched default guest exists with workouts, offer smooth upgrade
-        const onlyDefault = Object.keys(state.accounts).length === 1 && state.accounts['u_default'];
-        if (onlyDefault) {
-          const migratedWorkouts = state.accounts['u_default'].workouts || [];
-          delete state.accounts['u_default'];
-          const newId = uid('u_');
-          state.accounts[newId] = {
-            id: newId,
-            email: cleanEmail,
-            passwordHash: simpleHash(password),
-            profile: makeDefaultProfile(cleanName, cleanEmail, goal),
-            workouts: migratedWorkouts
-          };
-          state.activeUserId = newId;
-          state.workouts = state.accounts[newId].workouts;
-        } else {
-          const newId = uid('u_');
-          state.accounts[newId] = {
-            id: newId,
-            email: cleanEmail,
-            passwordHash: simpleHash(password),
-            profile: makeDefaultProfile(cleanName, cleanEmail, goal),
-            workouts: []
-          };
-          state.activeUserId = newId;
-          state.workouts = state.accounts[newId].workouts;
-        }
+        const newId = uid('u_');
+        state.accounts[newId] = {
+          id: newId,
+          email: cleanEmail,
+          passwordHash: simpleHash(password),
+          profile: makeDefaultProfile(cleanName, cleanEmail, goal),
+          workouts: []
+        };
+        state.activeUserId = newId;
+        state.workouts = state.accounts[newId].workouts;
+        absorbGuestInto(newId);
 
         state.statsSelectedExercise = '';
         persistAccounts();
@@ -1434,6 +1452,7 @@
             }
             state.activeUserId = fbUid;
             state.workouts = state.accounts[fbUid].workouts;
+            absorbGuestInto(fbUid);
             await syncActiveAccountWithCloud();
             renderAll();
             updateSyncUI();
@@ -1448,7 +1467,7 @@
 
         // Local account lookup
         const match = Object.values(state.accounts).find(
-          a => a.email.toLowerCase() === cleanId || a.profile.name.toLowerCase() === cleanId
+          a => !isGuestId(a.id) && (a.email.toLowerCase() === cleanId || a.profile.name.toLowerCase() === cleanId)
         );
         if (!match) {
           showToast('Account not found. Switch to Create Account to register!', 'amber');
@@ -1458,6 +1477,7 @@
           showToast('Incorrect password or PIN.', 'rose');
           return;
         }
+        absorbGuestInto(match.id);
         switchToLocalAccount(match.id);
       }
 
@@ -1502,7 +1522,7 @@
       function renderAuthQuickSwitch() {
         const wrap = document.getElementById('auth-quick-switch-wrap');
         const list = document.getElementById('auth-quick-switch-list');
-        const accts = Object.values(state.accounts);
+        const accts = Object.values(state.accounts).filter(a => !isGuestId(a.id));
         if (accts.length === 0) {
           wrap.classList.add('hidden');
           return;
@@ -2701,7 +2721,8 @@
             sets: item.sets.map(pair => ({ weight: pair[0], reps: pair[1] })),
             note: '',
             createdAt: Date.now() - item.daysAgo * 86400000 + idx * 1000,
-            pbTags: []
+            pbTags: [],
+            demo: true
           };
           const { celebrations } = detectPBsForNewEntries([entry]);
           entry.pbTags = celebrations.map(c => c.type === 'first' ? 'First PB' : (c.type === 'weight' ? 'Max Weight PB' : 'Est. 1RM PB'));
@@ -3106,9 +3127,17 @@
       updateSyncUI();
       renderAll();
 
-      if (state.firebaseConfig) {
-        connectFirebase(state.firebaseConfig, state.firebaseSyncId, true);
-      }
+      const bootConnect = state.firebaseConfig
+        ? connectFirebase(state.firebaseConfig, state.firebaseSyncId, true)
+        : Promise.resolve(false);
+      bootConnect.finally(() => {
+        // Give Firebase a moment to restore a saved sign-in before prompting.
+        setTimeout(() => {
+          if (isGuestId(state.activeUserId) && !state.firebaseUser) {
+            openAuthModal('signup');
+          }
+        }, 800);
+      });
     })();
   </script>
 </body>

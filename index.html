@@ -774,7 +774,7 @@
             <span id="firebase-badge" class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-zinc-800 text-zinc-400">Offline</span>
           </div>
 
-          <div class="space-y-2">
+          <div class="space-y-2 hidden">
             <label for="firebase-sync-id" class="block text-xs font-semibold text-zinc-300">Fallback Sync Key (optional — Firebase Auth UID is used automatically once signed in)</label>
             <input id="firebase-sync-id" type="text" placeholder="e.g., my-gym-log-2026" class="w-full bg-surface-900 border border-zinc-800 rounded-lg px-3 py-2 text-xs sm:text-sm text-white font-mono focus:outline-none focus:border-emerald-500" />
           </div>
@@ -1153,7 +1153,7 @@
           const syncId = localStorage.getItem(FB_SYNC_ID_KEY);
           if (fbRaw) state.firebaseConfig = JSON.parse(fbRaw);
           else if (DEFAULT_FIREBASE_CONFIG) state.firebaseConfig = DEFAULT_FIREBASE_CONFIG;
-          if (syncId) state.firebaseSyncId = syncId;
+          if (syncId) localStorage.removeItem(FB_SYNC_ID_KEY);
         } catch (err) {
           console.warn('LocalStorage load skipped:', err);
         }
@@ -1179,8 +1179,12 @@
       }
 
       function getCloudDocId() {
-        if (state.firebaseUser && state.firebaseUser.uid) return state.firebaseUser.uid;
-        if (state.firebaseSyncId) return state.firebaseSyncId;
+        // Only sync the signed-in Firebase user's own profile. Firestore rules
+        // require doc id == auth uid, so custom sync IDs are no longer used, and a
+        // local profile must never be written into the cloud user's document.
+        if (state.firebaseUser && state.firebaseUser.uid && state.activeUserId === state.firebaseUser.uid) {
+          return state.firebaseUser.uid;
+        }
         return null;
       }
 
@@ -1236,6 +1240,39 @@
 
           if (state.auth && state.auth.currentUser) {
             state.firebaseUser = state.auth.currentUser;
+          }
+
+          if (state.auth && !state.authListenerAttached) {
+            state.authListenerAttached = true;
+            state.auth.onAuthStateChanged(async (user) => {
+              if (!user) {
+                state.firebaseUser = null;
+                updateSyncUI();
+                return;
+              }
+              const alreadyActive = state.firebaseUser && state.firebaseUser.uid === user.uid;
+              state.firebaseUser = user;
+              if (!state.accounts[user.uid]) {
+                const email = (user.email || '').toLowerCase();
+                state.accounts[user.uid] = {
+                  id: user.uid,
+                  email,
+                  passwordHash: '',
+                  profile: makeDefaultProfile(email ? email.split('@')[0] : 'Athlete', email, 'Build Strength'),
+                  workouts: []
+                };
+              }
+              if (!alreadyActive && state.activeUserId === user.uid) {
+                state.workouts = state.accounts[user.uid].workouts;
+                try {
+                  await syncActiveAccountWithCloud();
+                } catch (e) {
+                  console.warn('Cloud restore failed:', e);
+                }
+                renderAll();
+              }
+              updateSyncUI();
+            });
           }
 
           if (getCloudDocId()) {

@@ -851,9 +851,29 @@
     (function () {
       'use strict';
 
+
+// Import the functions you need from the SDKs you need
+import { initializeApp } from "firebase/app";
+// TODO: Add SDKs for Firebase products that you want to use
+// https://firebase.google.com/docs/web/setup#available-libraries
+
+// Your web app's Firebase configuration
+const DEFAULT_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyAXakM46Je4GUOJVyX7-B937SHyLlYv6yI",
+  authDomain: "ironpulse-166bf.firebaseapp.com",
+  projectId: "ironpulse-166bf",
+  storageBucket: "ironpulse-166bf.firebasestorage.app",
+  messagingSenderId: "635128598868",
+  appId: "1:635128598868:web:07839e1144e294d5f8b8c1"
+};
+
+// Initialize Firebase
+const app = initializeApp(firebaseConfig);
+
+
       // Optional: paste your Firebase config here before pushing to GitHub Pages
       // so every friend who opens your site connects automatically!
-      const DEFAULT_FIREBASE_CONFIG = null;
+
 
       // ==========================================
       // 1. EXERCISE LIBRARY & CONSTANTS
